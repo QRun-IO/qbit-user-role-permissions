@@ -28,6 +28,8 @@ package com.kingsrook.qbits.userrolepermissions;
 
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
+import java.util.ResourceBundle;
 import com.kingsrook.qbits.userrolepermissions.model.User;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
 import com.kingsrook.qqq.backend.core.model.metadata.MetaDataProducerHelper;
@@ -44,6 +46,8 @@ import com.kingsrook.qqq.backend.core.model.metadata.qbits.QBitProducer;
  *******************************************************************************/
 public class UserRolePermissionsQBitProducer implements QBitProducer
 {
+   private static final String VERSION = ResourceBundle.getBundle("com.kingsrook.qbits.userrolepermissions.artifact", Locale.ROOT).getString("version");
+
    private UserRolePermissionsQBitConfig userRolePermissionsQBitConfig;
 
 
@@ -57,7 +61,7 @@ public class UserRolePermissionsQBitProducer implements QBitProducer
       QBitMetaData qBitMetaData = new QBitMetaData()
          .withGroupId("com.kingsrook.qbits")
          .withArtifactId("user-role-permissions")
-         .withVersion("0.1.2")
+         .withVersion(VERSION)
          .withNamespace(namespace)
          .withConfig(userRolePermissionsQBitConfig);
       qInstance.addQBit(qBitMetaData);
