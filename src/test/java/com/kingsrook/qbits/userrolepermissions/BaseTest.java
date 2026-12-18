@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2021-2025 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * QQQ - Low-code Application Framework for Engineers.
  * Copyright (C) 2021-2025.  Kingsrook, LLC
  * 651 N Broad St Ste 205 # 6917 | Middletown DE 19709 | United States
@@ -61,6 +66,16 @@ public class BaseTest
    @BeforeEach
    void baseBeforeEach() throws Exception
    {
+      startInstance();
+   }
+
+
+
+   /***************************************************************************
+    ** Start a fresh application and reset its database without flushing Java caches.
+    ***************************************************************************/
+   protected void startInstance() throws Exception
+   {
       QInstance qInstance = defineQInstance();
       new QInstanceValidator().validate(qInstance);
       QContext.init(qInstance, new QSession());
@@ -68,6 +83,19 @@ public class BaseTest
       primeDatabase();
 
       MemoryRecordStore.fullReset();
+   }
+
+
+
+   /***************************************************************************
+    ** Simulate an administrator revoking memberships outside the QBit.
+    ***************************************************************************/
+   protected void removeMembershipsInDatabase() throws SQLException
+   {
+      try(Connection connection = ConnectionManager.getConnection((RDBMSBackendMetaData) QContext.getQInstance().getBackend(RDBMS_BACKEND_NAME)))
+      {
+         QueryManager.executeUpdate(connection, "DELETE FROM user_role_int");
+      }
    }
 
 

@@ -1,4 +1,9 @@
 /*
+ * Copyright (c) 2021-2025 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * QQQ - Low-code Application Framework for Engineers.
  * Copyright (C) 2021-2025.  Kingsrook, LLC
  * 651 N Broad St Ste 205 # 6917 | Middletown DE 19709 | United States
@@ -23,11 +28,19 @@ package com.kingsrook.qbits.userrolepermissions.model;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
+import com.kingsrook.qbits.userrolepermissions.utils.PermissionManager;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizerInterface;
+import com.kingsrook.qqq.backend.core.actions.customizers.TableCustomizers;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
+import com.kingsrook.qqq.backend.core.model.actions.tables.delete.DeleteInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.insert.InsertInput;
+import com.kingsrook.qqq.backend.core.model.actions.tables.update.UpdateInput;
 import com.kingsrook.qqq.backend.core.model.data.QField;
 import com.kingsrook.qqq.backend.core.model.data.QRecord;
 import com.kingsrook.qqq.backend.core.model.data.QRecordEntity;
 import com.kingsrook.qqq.backend.core.model.metadata.QInstance;
+import com.kingsrook.qqq.backend.core.model.metadata.code.QCodeReference;
 import com.kingsrook.qqq.backend.core.model.metadata.fields.ValueTooLongBehavior;
 import com.kingsrook.qqq.backend.core.model.metadata.joins.QJoinMetaData;
 import com.kingsrook.qqq.backend.core.model.metadata.layout.QIcon;
@@ -67,6 +80,39 @@ public class Permission extends QRecordEntity
 
 
    /***************************************************************************
+    ** Grant names can change even when user and role assignments stay the same.
+    ***************************************************************************/
+   public static class GrantInvalidation implements TableCustomizerInterface
+   {
+      @Override
+      public List<QRecord> postInsert(InsertInput input, List<QRecord> records)
+      {
+         PermissionManager.getInstance().flushEffectivePermissions();
+         return (records);
+      }
+
+
+
+      @Override
+      public List<QRecord> postUpdate(UpdateInput input, List<QRecord> records, Optional<List<QRecord>> oldRecords)
+      {
+         PermissionManager.getInstance().flushEffectivePermissions();
+         return (records);
+      }
+
+
+
+      @Override
+      public List<QRecord> postDelete(DeleteInput input, List<QRecord> records)
+      {
+         PermissionManager.getInstance().flushEffectivePermissions();
+         return (records);
+      }
+   }
+
+
+
+   /***************************************************************************
     **
     ***************************************************************************/
    public static class MetaDataCustomizer implements MetaDataCustomizerInterface<QTableMetaData>
@@ -79,6 +125,9 @@ public class Permission extends QRecordEntity
       public QTableMetaData customizeMetaData(QInstance qInstance, QTableMetaData table) throws QException
       {
          return table
+            .withCustomizer(TableCustomizers.POST_INSERT_RECORD, new QCodeReference(GrantInvalidation.class))
+            .withCustomizer(TableCustomizers.POST_UPDATE_RECORD, new QCodeReference(GrantInvalidation.class))
+            .withCustomizer(TableCustomizers.POST_DELETE_RECORD, new QCodeReference(GrantInvalidation.class))
             .withIcon(new QIcon().withName("lock"))
             .withRecordLabelFields("name")
             .withUniqueKey(new UniqueKey("name"))

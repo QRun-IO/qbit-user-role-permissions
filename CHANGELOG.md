@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Target QQQ `4.3.0-RC.1` through the shared QBit parent `3.0.0-RC.1`.
+- Reduce the local grant and membership cache lifetime from five minutes to 60 seconds.
+
+### Fixed
+- Isolate lookups per application, return copies of cached sets and clear memberships on a full flush.
+- Invalidate effective grants on permission and role-grant writes, including renames and deletes.
+
 ### Added
 - Comprehensive README documentation following QQQ sub repo standards
 - Standard GitHub files (LICENSE, CHANGELOG, CONTRIBUTING, SECURITY, CODE_OF_CONDUCT)
