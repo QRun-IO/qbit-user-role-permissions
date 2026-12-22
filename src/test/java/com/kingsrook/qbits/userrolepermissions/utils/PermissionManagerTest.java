@@ -1,22 +1,26 @@
 /*
+ * Copyright (c) 2021-2025 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * QQQ - Low-code Application Framework for Engineers.
  * Copyright (C) 2021-2025.  Kingsrook, LLC
  * 651 N Broad St Ste 205 # 6917 | Middletown DE 19709 | United States
  * contact@kingsrook.com
  * https://github.com/Kingsrook/
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License, or (at your option) any later version.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.kingsrook.qbits.userrolepermissions.utils;
@@ -391,4 +395,100 @@ class PermissionManagerTest extends BaseTest
       return userPermissionIntId;
    }
 
+
+
+   /***************************************************************************
+    ** A full invalidation must also discard cached memberships after an external change.
+    ***************************************************************************/
+   @Test
+   void fullFlushReloadsRevokedMemberships() throws Exception
+   {
+      Integer userId = insertUser("flush");
+      Integer roleId = insertRole("former role");
+      insertUserRoleInt(userId, roleId);
+      assertEquals(Set.of(roleId), permissionManager.getRoleIdsForUser(userId));
+
+      removeMembershipsInDatabase();
+      permissionManager.flushAllCache();
+      assertEquals(Set.of(), permissionManager.getRoleIdsForUser(userId));
+   }
+
+
+
+   /***************************************************************************
+    ** An application with an empty database cannot inherit grants for reused IDs.
+    ***************************************************************************/
+   @Test
+   void isolatesGrantsAcrossInstances() throws Exception
+   {
+      Integer userId = insertUser("first");
+      Integer roleId = insertRole("first role");
+      insertUserRoleInt(userId, roleId);
+      insertRolePermissionInt(roleId, insertPermissions().get("a"));
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForUser(userId));
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)));
+      assertEquals(Set.of(roleId), permissionManager.getRoleIdsForUser(userId));
+
+      startInstance();
+      assertEquals(Set.of(), permissionManager.getEffectivePermissionsForUser(userId));
+      assertEquals(Set.of(), permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)));
+      assertEquals(Set.of(), permissionManager.getRoleIdsForUser(userId));
+   }
+
+
+
+   /***************************************************************************
+    ** Changing a returned permission set must not grant access on subsequent lookups.
+    ***************************************************************************/
+   @Test
+   void callersCannotChangeCachedGrants() throws QException
+   {
+      Integer userId = insertUser("snapshot");
+      Integer roleId = insertRole("snapshot role");
+      insertUserRoleInt(userId, roleId);
+      insertRolePermissionInt(roleId, insertPermissions().get("a"));
+      permissionManager.getEffectivePermissionsForUser(userId).add("extra");
+      permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)).clear();
+      permissionManager.getRoleIdsForUser(userId).clear();
+      assertEquals(Set.of(roleId), permissionManager.getRoleIdsForUser(userId));
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)));
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForUser(userId));
+   }
+
+
+   /***************************************************************************
+    ** Permission names are the grants consumed by the application.
+    ***************************************************************************/
+   @Test
+   void permissionNameChangesRevokeThePreviousGrant() throws QException
+   {
+      Integer userId = insertUser("rename");
+      Integer roleId = insertRole("rename role");
+      Integer permissionId = insertPermissions().get("a");
+      insertUserRoleInt(userId, roleId);
+      insertRolePermissionInt(roleId, permissionId);
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)));
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForUser(userId));
+
+      new UpdateAction().execute(new UpdateInput(Permission.TABLE_NAME).withRecord(new Permission()
+         .withId(permissionId).withName("renamed").toQRecordOnlyChangedFields(true)));
+      assertEquals(Set.of("renamed"), permissionManager.getEffectivePermissionsForRoles(Set.of(roleId)));
+      assertEquals(Set.of("renamed"), permissionManager.getEffectivePermissionsForUser(userId));
+   }
+
+
+
+   /***************************************************************************
+    ** Removing a permission must also revoke a direct user grant.
+    ***************************************************************************/
+   @Test
+   void deletingPermissionRevokesDirectGrant() throws QException
+   {
+      Integer userId = insertUser("delete");
+      Integer permissionId = insertPermissions().get("a");
+      insertUserPermissionInt(userId, permissionId);
+      assertEquals(Set.of("a"), permissionManager.getEffectivePermissionsForUser(userId));
+      new DeleteAction().execute(new DeleteInput(Permission.TABLE_NAME).withPrimaryKey(permissionId));
+      assertEquals(Set.of(), permissionManager.getEffectivePermissionsForUser(userId));
+   }
 }

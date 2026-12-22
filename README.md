@@ -24,7 +24,7 @@ This QBit provides a complete RBAC system that integrates directly with QQQ's se
 
 ### Prerequisites
 
-- QQQ application (v0.35.0+)
+- QQQ application using the 4.3.1
 - Database backend configured
 
 ### Installation
@@ -35,23 +35,37 @@ Add to your `pom.xml`:
 <dependency>
     <groupId>com.kingsrook.qbits</groupId>
     <artifactId>qbit-user-role-permissions</artifactId>
-    <version>0.32.0</version>
+    <version>0.34.0</version>
 </dependency>
 ```
 
 ### Register the QBit
 
+For a host that uses the QBit's user table, supply the backend name and apply the host's table mapping. The host provisions the physical schema.
+
 ```java
-public class AppMetaProvider extends QMetaProvider {
-    @Override
-    public void configure(QInstance qInstance) {
-        // Register the QBit
-        new UserRolePermissionsQBit().configure(qInstance);
-        
-        // Your entities, processes, etc.
-    }
-}
+qInstance.withEnforcePermissionsInCoreActions(true);
+UserRolePermissionsQBitConfig config = new UserRolePermissionsQBitConfig()
+   .withUserTableConfig(ProvidedOrSuppliedTableConfig.provideTableUsingBackendNamed("rdbms"))
+   .withTableMetaDataCustomizer((instance, table) ->
+   {
+      table.setBackendName("rdbms");
+      table.setBackendDetails(new RDBMSTableBackendDetails()
+         .withTableName(QInstanceEnricher.inferBackendName(table.getName())));
+      QInstanceEnricher.setInferredFieldBackendNames(table);
+      return (table);
+   });
+
+new UserRolePermissionsQBitProducer()
+   .withUserRolePermissionsQBitConfig(config)
+   .produce(qInstance);
 ```
+
+### Permission changes and revocation
+
+`PermissionManager` caches grants and memberships for up to 60 seconds per `QInstance`. Lookups return independent sets. Changes through QQQ assignment actions invalidate the affected users. Changes to role grants or permission names clear the application's effective grants. A full `flushAllCache()` clears all three caches across applications in the current JVM.
+
+Other JVMs and direct database writes do not trigger these callbacks. For immediate revocation, invalidate caches on each host after commit and revoke or refresh any session that already contains the grants. A cache flush alone cannot withdraw a previously issued token.
 
 ### Define Roles
 
@@ -111,21 +125,7 @@ new QProcessMetaData()
 
 ## Configuration
 
-The QBit creates these tables automatically:
-
-| Table | Purpose |
-|-------|---------|
-| `role` | Role definitions |
-| `user_role` | User-to-role assignments |
-| `permission` | Role-to-entity permissions |
-
-Override table names in configuration if needed:
-
-```java
-new UserRolePermissionsQBit()
-    .withRoleTableName("app_role")
-    .withUserRoleTableName("app_user_role");
-```
+Use `UserRolePermissionsQBitConfig.withUserTableConfig` to choose between a provided user table and a host-supplied one. Use `withTableMetaDataCustomizer` to configure physical table mappings. Assignments use the `UserRoleInt`, `UserPermissionInt` and `RolePermissionInt` entities.
 
 ## Project Status
 
@@ -146,4 +146,13 @@ Stable and production-ready. Used across multiple QQQ deployments.
 
 ## License
 
-Proprietary - QRun.IO
+Apache-2.0 - See [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
+## Build and install with QQQ 4.3.1
+
+Use Java 21. Make sure Maven can resolve QQQ 4.3.1, qbit-build-parent 3.0.0 and any required sibling QBits.
+Run `mvn -B install` from the repository root to test and install this version locally.
+Add `com.kingsrook.qbits:qbit-user-role-permissions:0.34.0` to a test application. The entry point is `com.kingsrook.qbits.userrolepermissions.UserRolePermissionsQBitProducer`.
+
+The release target is the Product tier of KofTwentyTwo standards 1.2.1. Certification is pending.
+See [contribution guidelines](CONTRIBUTING.md) and [security reporting and support](SECURITY.md).

@@ -1,22 +1,26 @@
 /*
+ * Copyright (c) 2021-2025 Kingsrook, LLC
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*
  * QQQ - Low-code Application Framework for Engineers.
  * Copyright (C) 2021-2025.  Kingsrook, LLC
  * 651 N Broad St Ste 205 # 6917 | Middletown DE 19709 | United States
  * contact@kingsrook.com
  * https://github.com/Kingsrook/
  *
- * This program is free software: you can redistribute it and/or modify
- * it under the terms of the GNU Affero General Public License as
- * published by the Free Software Foundation, either version 3 of the
- * License, or (at your option) any later version.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
  *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU Affero General Public License for more details.
+ *     https://www.apache.org/licenses/LICENSE-2.0
  *
- * You should have received a copy of the GNU Affero General Public License
- * along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 
 package com.kingsrook.qbits.userrolepermissions.utils;
@@ -25,11 +29,11 @@ package com.kingsrook.qbits.userrolepermissions.utils;
 import java.time.Duration;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.stream.Collectors;
 import com.kingsrook.qbits.userrolepermissions.model.Permission;
 import com.kingsrook.qbits.userrolepermissions.model.Role;
@@ -39,7 +43,6 @@ import com.kingsrook.qbits.userrolepermissions.model.UserRoleInt;
 import com.kingsrook.qqq.backend.core.actions.tables.QueryAction;
 import com.kingsrook.qqq.backend.core.context.QContext;
 import com.kingsrook.qqq.backend.core.exceptions.QException;
-import com.kingsrook.qqq.backend.core.logging.QLogger;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QCriteriaOperator;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QFilterCriteria;
 import com.kingsrook.qqq.backend.core.model.actions.tables.query.QQueryFilter;
@@ -58,20 +61,32 @@ import com.kingsrook.qqq.backend.core.utils.memoization.Memoization;
  *******************************************************************************/
 public class PermissionManager
 {
-   private static final QLogger LOG = QLogger.getLogger(PermissionManager.class);
+   private static final PermissionManager INSTANCE = new PermissionManager();
+   private static final Duration CACHE_TIMEOUT = Duration.ofSeconds(60);
 
-   private static PermissionManager singletonReference = null;
+   private final Map<QInstance, InstanceCache> caches = Collections.synchronizedMap(new WeakHashMap<>());
 
-   private Memoization<Integer, Set<String>> getEffectivePermissionsForUserMemoization = new Memoization<Integer, Set<String>>()
-      .withTimeout(Duration.ofMinutes(5));
 
-   private Memoization<Set<Integer>, Set<String>> getEffectivePermissionsForRolesMemoization = new Memoization<Set<Integer>, Set<String>>()
-      .withTimeout(Duration.ofMinutes(5));
 
-   private Memoization<Integer, Set<Integer>> getRoleIdsForUserMemoization = new Memoization<Integer, Set<Integer>>()
-      .withTimeout(Duration.ofMinutes(5));
+   /***************************************************************************
+    ** Retain only identifiers and grants so an unloaded application can be collected.
+    ***************************************************************************/
+   private static class InstanceCache
+   {
+      private final Memoization<Integer, Set<String>> byUser = new Memoization<Integer, Set<String>>().withTimeout(CACHE_TIMEOUT);
+      private final Memoization<Set<Integer>, Set<String>> byRoles = new Memoization<Set<Integer>, Set<String>>().withTimeout(CACHE_TIMEOUT);
+      private final Memoization<Integer, Set<Integer>> memberships = new Memoization<Integer, Set<Integer>>().withTimeout(CACHE_TIMEOUT);
+   }
 
-   private Map<Integer, Set<Set<Integer>>> roleIdToRoleSetIds = Collections.synchronizedMap(new HashMap<>());
+
+
+   /***************************************************************************
+    ** Resolve the active application at lookup time, after context initialization.
+    ***************************************************************************/
+   private InstanceCache cache()
+   {
+      return (caches.computeIfAbsent(QContext.getQInstance(), ignored -> new InstanceCache()));
+   }
 
 
 
@@ -90,11 +105,7 @@ public class PermissionManager
     *******************************************************************************/
    public static PermissionManager getInstance()
    {
-      if(singletonReference == null)
-      {
-         singletonReference = new PermissionManager();
-      }
-      return (singletonReference);
+      return (INSTANCE);
    }
 
 
@@ -104,10 +115,11 @@ public class PermissionManager
     ***************************************************************************/
    public void flushCacheForUpdatedUserIds(Collection<Integer> userIds)
    {
+      InstanceCache cache = cache();
       for(Integer userId : CollectionUtils.nonNullCollection(userIds))
       {
-         getEffectivePermissionsForUserMemoization.clearKey(userId);
-         getRoleIdsForUserMemoization.clearKey(userId);
+         cache.byUser.clearKey(userId);
+         cache.memberships.clearKey(userId);
       }
    }
 
@@ -123,19 +135,20 @@ public class PermissionManager
          return;
       }
 
-      Set<Set<Integer>> roleIdsSetsToClear = new HashSet<>();
-      for(Integer roleId : roleIds)
-      {
-         if(roleIdToRoleSetIds.containsKey(roleId))
-         {
-            roleIdsSetsToClear.addAll(roleIdToRoleSetIds.get(roleId));
-         }
-      }
+      flushEffectivePermissions();
+   }
 
-      for(Set<Integer> roleIdsSet : roleIdsSetsToClear)
-      {
-         getEffectivePermissionsForRolesMemoization.clearKey(roleIdsSet);
-      }
+
+
+   /***************************************************************************
+    ** A permission name can be granted directly or through many role combinations.
+    ** Invalidate both views without querying the membership table on each write.
+    ***************************************************************************/
+   public void flushEffectivePermissions()
+   {
+      InstanceCache cache = cache();
+      cache.byRoles.clear();
+      cache.byUser.clear();
    }
 
 
@@ -145,8 +158,7 @@ public class PermissionManager
     ***************************************************************************/
    public void flushAllCache()
    {
-      getEffectivePermissionsForUserMemoization.clear();
-      getEffectivePermissionsForRolesMemoization.clear();
+      caches.clear();
    }
 
 
@@ -161,9 +173,8 @@ public class PermissionManager
          return (Collections.emptySet());
       }
 
-      return (getEffectivePermissionsForUserMemoization.getResultThrowing(userId, u ->
-         doGetEffectivePermissionsForUser(u)))
-         .orElseThrow(() -> new QException("Could not get effective permissions for user with id: " + userId));
+      return (new HashSet<>(cache().byUser.getResultThrowing(userId, this::doGetEffectivePermissionsForUser)
+         .orElseThrow(() -> new QException("Could not get effective permissions for user with id: " + userId))));
    }
 
 
@@ -223,9 +234,8 @@ public class PermissionManager
          return (Collections.emptySet());
       }
 
-      return (getEffectivePermissionsForRolesMemoization.getResultThrowing(roleIds, rs ->
-         doGetEffectivePermissionsForRoles(rs)))
-         .orElseThrow(() -> new QException("Could not get effective permissions for role ids: " + roleIds));
+      return (new HashSet<>(cache().byRoles.getResultThrowing(new HashSet<>(roleIds), this::doGetEffectivePermissionsForRoles)
+         .orElseThrow(() -> new QException("Could not get effective permissions for role ids: " + roleIds))));
    }
 
 
@@ -235,12 +245,6 @@ public class PermissionManager
     ***************************************************************************/
    private Set<String> doGetEffectivePermissionsForRoles(Set<Integer> roleIds) throws QException
    {
-      for(Integer roleId : roleIds)
-      {
-         roleIdToRoleSetIds.computeIfAbsent(roleId, k -> new HashSet<>());
-         roleIdToRoleSetIds.get(roleId).add(roleIds);
-      }
-
       QInstance qInstance = QContext.getQInstance();
 
       ////////////////////////////////
@@ -269,9 +273,8 @@ public class PermissionManager
     ***************************************************************************/
    public Set<Integer> getRoleIdsForUser(Integer userId) throws QException
    {
-      return (getRoleIdsForUserMemoization.getResultThrowing(userId, id ->
-         doGetRoleIdsForUser(id)))
-         .orElseThrow(() -> new QException("Could not get roles id for user " + userId));
+      return (new HashSet<>(cache().memberships.getResultThrowing(userId, this::doGetRoleIdsForUser)
+         .orElseThrow(() -> new QException("Could not get roles id for user " + userId))));
    }
 
 
